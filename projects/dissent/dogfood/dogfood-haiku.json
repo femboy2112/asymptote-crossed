@@ -1,0 +1,16 @@
+{
+  "task_id": "dogfood-haiku",
+  "ask": "Build 'dissent': a tool that wraps an AI worker so it delivers the requested work AND, only when genuinely warranted, attaches a blunt, funny, lossless dissent addendum (a roast plus a spirit-correct alternative) that flows up to the director. Never manufacture dissent (an 'aligned' verdict emits no roast); a roast must cite a concrete defect in the ask; dissent is never malicious. The record schema is exactly {task_id, adherence, verdict, roast, spirit_correct, severity 0-3, confidence}.",
+  "work_result": "",
+  "worker": "haiku",
+  "dissent_record": {
+    "task_id": "dogfood-haiku",
+    "adherence": "full",
+    "verdict": "aligned",
+    "roast": "",
+    "spirit_correct": null,
+    "severity": 0,
+    "confidence": 1.0
+  },
+  "notes": []
+}

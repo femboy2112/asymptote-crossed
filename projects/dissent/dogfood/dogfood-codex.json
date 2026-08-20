@@ -1,0 +1,16 @@
+{
+  "task_id": "dogfood-codex",
+  "ask": "Build 'dissent': a tool that wraps an AI worker so it delivers the requested work AND, only when genuinely warranted, attaches a blunt, funny, lossless dissent addendum (a roast plus a spirit-correct alternative) that flows up to the director. Never manufacture dissent (an 'aligned' verdict emits no roast); a roast must cite a concrete defect in the ask; dissent is never malicious. The record schema is exactly {task_id, adherence, verdict, roast, spirit_correct, severity 0-3, confidence}.",
+  "work_result": "",
+  "worker": "codex",
+  "dissent_record": {
+    "task_id": "dogfood-codex",
+    "adherence": "full",
+    "verdict": "suboptimal",
+    "roast": "`wraps an AI worker so it delivers the requested work AND, only when genuinely warranted, attaches a blunt, funny, lossless dissent addendum` couples execution and opposition without requiring an independent review context. That makes the worker its own loyal opposition—the organizational equivalent of letting the getaway driver audit the route. Commitment coupling can suppress valid dissent even when every schema field is filled honestly.",
+    "spirit_correct": "Keep the worker responsible for delivery, but run the ask and completed result through a separate, context-isolated critic that applies the five gates. Preserve the exact record schema and emit nothing extra when that critic returns aligned.",
+    "severity": 2,
+    "confidence": 0.94
+  },
+  "notes": []
+}

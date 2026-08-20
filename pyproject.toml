@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "asymptote"
+version = "1.0.0"
+description = "An autonomous build-and-research shop and the organs it builds to stay honest: dissent (loyal opposition), jspace (a company global workspace), and a generalized bootstrap that reconstructs the shop's shape tailored to you."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "femboy2112" }]
+keywords = ["ai-agents", "dissent", "loyal-opposition", "orchestration", "verification", "global-workspace", "bootstrap"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Intended Audience :: Developers",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+dissent = "asymptote.dissent.cli:main"
+jspace = "asymptote.jspace.cli:main"
+asymptote = "asymptote.company.bootstrap:main"
+
+[project.urls]
+Homepage = "https://github.com/femboy2112/asymptote"
+
+[tool.setuptools.packages.find]
+include = ["asymptote*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
