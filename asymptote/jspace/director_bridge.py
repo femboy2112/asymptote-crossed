@@ -96,7 +96,11 @@ class DirectorBridge:
             return 0
         sent = 0
         for m in self.pending():
-            if not self.notifier.send(format_director_message(m)):
+            # send_long, not send: a director message longer than Telegram's 4096-char cap must
+            # chunk, not fail forever. A raw send() would reject the oversize text, never advance
+            # the mark, and re-send the same poison message on every pump — a wedged wire. The
+            # director channel carries unfiltered truth; a long true message must still get through.
+            if not self.notifier.send_long(format_director_message(m)):
                 break  # do NOT advance past an unsent message — retried next pump
             self._hwm = max(self._hwm, int(m.id or 0))
             self._save_hwm()

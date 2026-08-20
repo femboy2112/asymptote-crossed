@@ -24,26 +24,37 @@ Design that keeps it honest and dependency-free:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Callable, Optional
 
 DEFAULT_TOKEN_ENV = "TELEGRAM_BOT_KEY"          # matches ~/tgbot and ~/.bashrc
 DEFAULT_CHAT_ENV = "TELEGRAM_DIRECTOR_CHAT_ID"  # the human director's chat id (never committed)
 _API_ROOT = "https://api.telegram.org"
 
-# transport(url, payload_bytes, timeout) -> (http_status:int, body_text:str)
-Transport = Callable[[str, bytes, float], "tuple[int, str]"]
+# Telegram's hard cap on a single sendMessage `text`. Anything longer is chunked (send_long)
+# or attached as a file (send_document) — never truncated, because a truncated director
+# message is a lie by omission on the one channel that exists to carry unfiltered truth.
+TELEGRAM_TEXT_LIMIT = 4096
+
+# transport(url, payload_bytes, timeout, content_type) -> (http_status:int, body_text:str)
+# content_type is keyword-defaulted so the JSON text path calls it with three args exactly as
+# before (existing injected transports keep working); the document path passes a multipart type.
+Transport = Callable[..., "tuple[int, str]"]
 
 
-def _urllib_transport(url: str, data: bytes, timeout: float) -> "tuple[int, str]":
+def _urllib_transport(
+    url: str, data: bytes, timeout: float, content_type: str = "application/json"
+) -> "tuple[int, str]":
     """The real network path. Never let the URL (which carries the token) escape into an
     exception message — collapse transport failures to a status/body pair the caller can log
     safely."""
     req = urllib.request.Request(
-        url, data=data, headers={"Content-Type": "application/json"}, method="POST"
+        url, data=data, headers={"Content-Type": content_type}, method="POST"
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -72,6 +83,7 @@ class TelegramNotifier:
         chat_id: Optional[str] = None,
         *,
         transport: Optional[Transport] = None,
+        doc_transport: Optional[Transport] = None,
         timeout: float = 10.0,
         token_env: str = DEFAULT_TOKEN_ENV,
         chat_env: str = DEFAULT_CHAT_ENV,
@@ -79,7 +91,12 @@ class TelegramNotifier:
         self._token = token if token is not None else os.environ.get(token_env)
         cid = chat_id if chat_id is not None else os.environ.get(chat_env)
         self._chat_id = str(cid) if cid not in (None, "") else None
+        # Two seams: the text path (JSON) and the document path (multipart). Both default to
+        # the same urllib transport; tests inject one or the other to verify the exact request
+        # shape without a socket. Keeping them separate means the 3-arg text fakes that already
+        # exist never have to grow a content_type parameter.
         self._transport = transport or _urllib_transport
+        self._doc_transport = doc_transport or _urllib_transport
         self._timeout = timeout
 
     @property
@@ -116,9 +133,137 @@ class TelegramNotifier:
         except Exception:
             return False
 
+    def send_long(self, text: str, *, hard_limit: int = TELEGRAM_TEXT_LIMIT, **kw) -> bool:
+        """Send text of any length by splitting it into ``<= hard_limit`` pieces on line
+        boundaries, each its own :meth:`send`. A message that already fits is one send,
+        byte-identical to :meth:`send` (no marker added). Returns ``True`` only if *every*
+        piece was delivered; on the first failed piece it stops and returns ``False`` (so a
+        caller like the bridge can retry the whole message — at-least-once, never a truncated
+        half-message left standing)."""
+        if not self.enabled:
+            return False
+        pieces = _chunk_text(text, hard_limit)
+        multi = len(pieces) > 1
+        for i, piece in enumerate(pieces, 1):
+            body = f"{piece}\n\n[{i}/{len(pieces)}]" if multi else piece
+            if not self.send(body, **kw):
+                return False
+        return True
+
+    def send_document(
+        self,
+        filename: str,
+        content: "bytes | str",
+        *,
+        caption: Optional[str] = None,
+        mime: str = "text/plain; charset=utf-8",
+    ) -> bool:
+        """Attach ``content`` as a file (Telegram ``sendDocument``) so a long artifact — a
+        meeting transcript, a ledger — rides as one scrollable attachment instead of a wall of
+        chunked texts. Multipart is built with the stdlib (no third-party dep); the boundary is
+        derived from the content hash and extended until it cannot occur in the payload, so an
+        adversarial file body can never break the framing. Returns ``True`` on Telegram
+        ``ok:true``; a no-op ``False`` when disabled. Never raises, never emits the token."""
+        if not self.enabled:
+            return False
+        raw = content.encode("utf-8") if isinstance(content, str) else content
+        fields = {"chat_id": self._chat_id or ""}
+        if caption:
+            fields["caption"] = caption[:1024]  # Telegram caption cap
+        content_type, body = _build_multipart(fields, "document", filename, raw, mime)
+        url = f"{_API_ROOT}/bot{self._token}/sendDocument"
+        status, resp = self._doc_transport(url, body, self._timeout, content_type)
+        if status != 200:
+            return False
+        try:
+            return bool(json.loads(resp).get("ok"))
+        except Exception:
+            return False
+
     def __repr__(self) -> str:  # never expose the token
         tok = "set" if self._token else "unset"
         return f"TelegramNotifier(token={tok}, chat_id={self._chat_id!r}, enabled={self.enabled})"
+
+
+# --- chunking + multipart (stdlib only) --------------------------------------------------
+
+
+def _chunk_text(text: str, limit: int) -> list[str]:
+    """Greedily pack whole lines into ``<= limit`` chunks; a single line longer than ``limit``
+    is hard-sliced. Reserves a little headroom so :meth:`send_long`'s ``[i/N]`` marker cannot
+    push a chunk back over the cap."""
+    budget = max(1, limit - 16)  # room for the "\n\n[nn/nn]" marker
+    if len(text) <= budget:
+        return [text]
+    chunks: list[str] = []
+    cur = ""
+    for line in text.split("\n"):
+        while len(line) > budget:
+            if cur:
+                chunks.append(cur)
+                cur = ""
+            chunks.append(line[:budget])
+            line = line[budget:]
+        add = line if not cur else "\n" + line
+        if len(cur) + len(add) > budget:
+            chunks.append(cur)
+            cur = line
+        else:
+            cur += add
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def _build_multipart(
+    fields: "dict[str, str]", file_field: str, filename: str, content: bytes, mime: str
+) -> "tuple[str, bytes]":
+    """Build a ``multipart/form-data`` body. Returns ``(content_type_header, body_bytes)``.
+    The boundary is content-derived and guaranteed absent from the payload."""
+    seed = hashlib.sha256(content + filename.encode("utf-8")).hexdigest()[:24]
+    boundary = "asymptote" + seed
+    while boundary.encode("ascii") in content:
+        boundary += "z"
+    bnd = boundary.encode("ascii")
+    crlf = b"\r\n"
+    out = bytearray()
+    for key, val in fields.items():
+        out += b"--" + bnd + crlf
+        out += f'Content-Disposition: form-data; name="{key}"'.encode("utf-8") + crlf + crlf
+        out += str(val).encode("utf-8") + crlf
+    out += b"--" + bnd + crlf
+    out += (
+        f'Content-Disposition: form-data; name="{file_field}"; filename="{filename}"'
+    ).encode("utf-8") + crlf
+    out += f"Content-Type: {mime}".encode("utf-8") + crlf + crlf
+    out += content + crlf
+    out += b"--" + bnd + b"--" + crlf
+    return f"multipart/form-data; boundary={boundary}", bytes(out)
+
+
+def push_file(notifier: "TelegramNotifier", path: "str | Path", *, caption: Optional[str] = None) -> bool:
+    """Push any local file to the director's phone as an attachment."""
+    p = Path(path)
+    return notifier.send_document(p.name, p.read_bytes(), caption=caption)
+
+
+def push_transcript(
+    notifier: "TelegramNotifier", path: "str | Path", *, headline: Optional[str] = None
+) -> bool:
+    """Push a meeting transcript to the director: a compact header text (what it is, how big,
+    the one-line verdict) followed by the full transcript as a scrollable attachment. Both must
+    land for the push to count — the header without the file, or the file without the framing,
+    is half a delivery."""
+    p = Path(path)
+    data = p.read_bytes()
+    size_kb = max(1, len(data) // 1024)
+    head = "📄 Meeting transcript" + (f" — {headline}" if headline else "")
+    head += f"\n{p.name} · ~{size_kb} KB · full text attached below."
+    ok_head = notifier.send(head)
+    ok_doc = notifier.send_document(
+        p.name, data, caption=(headline or p.name)[:1024], mime="text/plain; charset=utf-8"
+    )
+    return ok_head and ok_doc
 
 
 # --- rendering a DIRECTOR message for a phone screen -------------------------------------

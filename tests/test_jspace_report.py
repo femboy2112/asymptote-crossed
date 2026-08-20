@@ -64,6 +64,7 @@ def test_send_uses_the_notifier():
     class _Fake:
         def __init__(self): self.sent = []
         def send(self, text, **kw): self.sent.append(text); return True
+        def send_long(self, text, **kw): return self.send(text, **kw)  # mirrors TelegramNotifier
     r = DirectorReport(headline="hi", status="green")
     fake = _Fake()
     assert r.send(fake) is True

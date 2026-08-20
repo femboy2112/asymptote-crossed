@@ -17,11 +17,33 @@ from __future__ import annotations
 import argparse
 import sys
 from datetime import date as _date
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
+from .autonomy import (
+    AutonomyConfig,
+    Level,
+    Window,
+    current_deputy,
+    default_config_path,
+    degrade_for_succession,
+    permits,
+)
 from .profile import KNOWN_WORKERS, OperatorProfile, ProfileError, example_profile
 from .render import materialize, render_company
+
+_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+
+def _parse_days(spec: str) -> tuple[int, ...]:
+    """Parse '--days Mon-Fri' (a range) or '--days Mon,Wed,Fri' (a list) into weekday ints."""
+    idx = {d.lower(): i for i, d in enumerate(_DAYS)}
+    spec = spec.strip()
+    if "-" in spec and "," not in spec:
+        a, b = (p.strip().lower()[:3] for p in spec.split("-", 1))
+        return tuple(range(idx[a], idx[b] + 1))
+    return tuple(idx[p.strip().lower()[:3]] for p in spec.split(",") if p.strip())
 
 
 def bootstrap(
@@ -100,6 +122,19 @@ def main(argv: Optional[list[str]] = None) -> int:
     ex = sub.add_parser("example-profile", help="print the generic example operator profile JSON")
     ex.set_defaults(func=_cmd_example_profile)
 
+    au = sub.add_parser("autonomy", help="the Waffle House switch: arm/disarm/status/check (CONTINUITY.md)")
+    au.add_argument("action", choices=["status", "arm", "disarm", "check"])
+    au.add_argument("--config", default=None,
+                    help="config path (default $ASYMPTOTE_AUTONOMY_CONFIG or ./autonomy.json)")
+    au.add_argument("--level", default="L2", help="arm at L0/L1/L2/L3 (default L2 — build)")
+    au.add_argument("--start", default="09:00", help="shift start HH:MM (arm)")
+    au.add_argument("--end", default="17:30", help="shift end HH:MM (arm)")
+    au.add_argument("--days", default="Mon-Fri", help="'Mon-Fri' or 'Mon,Wed,Fri' (arm)")
+    au.add_argument("--tz", default="local", help="timezone label for the window (arm)")
+    au.add_argument("--kind", default="read", help="action kind to test (check), e.g. push/commit/read")
+    au.add_argument("--at", default=None, help="ISO datetime to test the gate at (check); default now")
+    au.set_defaults(func=_cmd_autonomy)
+
     args = p.parse_args(argv)
     return args.func(args)
 
@@ -135,6 +170,61 @@ def _cmd_init(args: argparse.Namespace) -> int:
 def _cmd_example_profile(args: argparse.Namespace) -> int:
     print(example_profile().to_json())
     return 0
+
+
+def _load_autonomy(path: str) -> AutonomyConfig:
+    try:
+        return AutonomyConfig.load(path)
+    except (OSError, ValueError):
+        return AutonomyConfig()  # no config yet ⇒ the safe default: disarmed, L0
+
+
+def _cmd_autonomy(args: argparse.Namespace) -> int:
+    """The Waffle House switch (see company/CONTINUITY.md). Arm a level for a shift, disarm, read
+    status, or check whether a given action would be permitted right now (the RED-floor demo)."""
+    path = args.config or default_config_path()
+    cfg = _load_autonomy(path)
+
+    if args.action == "status":
+        print(cfg.status_line(datetime.now()))
+        dep = current_deputy(cfg)
+        chain = " → ".join(cfg.succession) if cfg.succession else "(none)"
+        print(f"  succession: primary → {chain} → halt-and-hold  |  on-stop: {cfg.on_stop}")
+        if dep is not None:
+            d = degrade_for_succession(cfg)
+            print(f"  on primary outage: {dep} takes over, capped to {d.level.name} "
+                  f"(authority only lowers, never raises)")
+        return 0
+
+    if args.action == "arm":
+        window = Window(start=args.start, end=args.end,
+                        days=_parse_days(args.days), tz=args.tz)
+        cfg = replace_window(cfg, window).arm(Level[args.level.upper()])
+        cfg.save(path)
+        print(f"armed → {cfg.status_line(datetime.now())}")
+        print(f"  (written to {path})")
+        return 0
+
+    if args.action == "disarm":
+        cfg = cfg.disarm()
+        cfg.save(path)
+        print(f"disarmed → {cfg.status_line(datetime.now())}")
+        return 0
+
+    if args.action == "check":
+        now = datetime.fromisoformat(args.at) if args.at else datetime.now()
+        d = permits(cfg, args.kind, now)
+        mark = "✅ ALLOW" if d.allowed else "⛔ DENY"
+        print(f"{mark}  action='{args.kind}'  at={now.isoformat(timespec='minutes')}")
+        print(f"  effective level now: {d.effective_level.name}")
+        print(f"  {d.reason}")
+        return 0 if d.allowed else 3
+    return 2
+
+
+def replace_window(cfg: AutonomyConfig, window: Window) -> AutonomyConfig:
+    from dataclasses import replace as _replace
+    return _replace(cfg, window=window)
 
 
 if __name__ == "__main__":

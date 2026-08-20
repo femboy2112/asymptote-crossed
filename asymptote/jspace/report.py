@@ -104,9 +104,10 @@ class DirectorReport:
         )
 
     def send(self, notifier) -> bool:
-        """Send the report straight through a TelegramNotifier (bypassing the store). Returns
-        whether it was delivered (False if the notifier is unconfigured)."""
-        return notifier.send(self.render())
+        """Send the report straight through a TelegramNotifier (bypassing the store). Uses
+        send_long so a report that runs past Telegram's 4096-char cap chunks instead of failing.
+        Returns whether it was delivered (False if the notifier is unconfigured)."""
+        return notifier.send_long(self.render())
 
 
 def from_jspace(

@@ -34,7 +34,13 @@ from .store import JSpaceStore
 from .workspace import JSpace
 from .render import render_message, render_thread, render_feed
 from .retention import effective_salience, is_fresh, prune_stale
-from .notify import TelegramNotifier, format_director_message
+from .notify import (
+    TELEGRAM_TEXT_LIMIT,
+    TelegramNotifier,
+    format_director_message,
+    push_file,
+    push_transcript,
+)
 from .director_bridge import DirectorBridge
 from .report import DirectorReport, from_jspace
 
@@ -64,7 +70,10 @@ __all__ = [
     "is_fresh",
     "prune_stale",
     "TelegramNotifier",
+    "TELEGRAM_TEXT_LIMIT",
     "format_director_message",
+    "push_file",
+    "push_transcript",
     "DirectorBridge",
     "DirectorReport",
     "from_jspace",

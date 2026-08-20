@@ -7,6 +7,17 @@ project with a Frozen Acceptance Spec — from the shipped organs plus their own
 north-star, the named failure mode, and the anti-company are the installer's own, so nothing of
 any other operator's self-analysis ever ships.
 """
+from .autonomy import (
+    AutonomyConfig,
+    Decision,
+    Level,
+    Window,
+    current_deputy,
+    degrade_for_succession,
+    effective_level,
+    gate_next,
+    permits,
+)
 from .bootstrap import bootstrap, interview, main
 from .profile import KNOWN_WORKERS, OperatorProfile, ProfileError, example_profile
 from .render import materialize, render_company
@@ -21,4 +32,14 @@ __all__ = [
     "example_profile",
     "render_company",
     "materialize",
+    # continuity & autonomy (CB-4)
+    "AutonomyConfig",
+    "Window",
+    "Level",
+    "Decision",
+    "permits",
+    "gate_next",
+    "effective_level",
+    "current_deputy",
+    "degrade_for_succession",
 ]

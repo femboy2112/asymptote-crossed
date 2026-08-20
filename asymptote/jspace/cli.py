@@ -143,6 +143,29 @@ def _cmd_director_bridge(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_push(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from .notify import TelegramNotifier, push_file, push_transcript
+    notifier = TelegramNotifier(chat_id=args.chat_id)
+    if not notifier.enabled:
+        print(
+            "push: notifier not configured — set TELEGRAM_BOT_KEY and "
+            "TELEGRAM_DIRECTOR_CHAT_ID (or pass --chat-id). Nothing sent.",
+            file=sys.stderr,
+        )
+        return 1
+    if not Path(args.path).exists():
+        print(f"push: no such file: {args.path}", file=sys.stderr)
+        return 1
+    if args.transcript:
+        ok = push_transcript(notifier, args.path, headline=args.headline)
+    else:
+        ok = push_file(notifier, args.path, caption=args.caption)
+    print(f"push: {'delivered' if ok else 'FAILED'} {args.path} to the director's phone")
+    return 0 if ok else 1
+
+
 def _cmd_thread(args: argparse.Namespace) -> int:
     js = _open(args.db)
     print(render_thread(js.thread(args.id)))
@@ -220,6 +243,16 @@ def build_parser() -> argparse.ArgumentParser:
     db.add_argument("--state", default=None,
                     help="high-water-mark state file (default: <db>.director-bridge.state.json)")
     db.set_defaults(func=_cmd_director_bridge)
+
+    push = sub.add_parser("push", help="push a file (or meeting transcript) to the director's phone")
+    push.add_argument("path", help="the file to send")
+    push.add_argument("--transcript", action="store_true",
+                      help="send as a meeting transcript: a header text + the full file attached")
+    push.add_argument("--headline", default=None, help="one-line verdict for a --transcript push")
+    push.add_argument("--caption", default=None, help="caption for a plain file push")
+    push.add_argument("--chat-id", dest="chat_id", default=None,
+                      help="override $TELEGRAM_DIRECTOR_CHAT_ID (the director's chat id)")
+    push.set_defaults(func=_cmd_push)
 
     thr = sub.add_parser("thread", help="print a whole conversation")
     thr.add_argument("id", type=int, help="any message id in the thread")
